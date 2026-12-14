@@ -1,6 +1,6 @@
 # Results
 
-Measured 2026-12-13 on this machine. Scenario, load profile and checks are Laravel's, from
+Measured 2026-12-13. Scenario, load profile and checks are Laravel's, from
 [its 2026 benchmark](https://github.com/laravel/laravel-framework-benchmarking-2026); see
 [README.md](README.md) for what that does and does not make comparable.
 
@@ -8,6 +8,11 @@ Measured 2026-12-13 on this machine. Scenario, load profile and checks are Larav
 
 | | |
 | --- | --- |
+| Host | Lenovo ThinkPad P16s Gen 4 AMD, model 21QR0020US |
+| CPU | AMD Ryzen AI 7 PRO 350 w/ Radeon 860M, 8 cores / 16 threads, 2.0 GHz base |
+| Memory | 32 GB installed (2 x 16 GB DDR5-5600), 23.6 GB visible to Windows |
+| System | Windows 11 Pro build 26300, WSL 3.0.5.0, kernel 6.18.58.1-1 |
+| Container session | `wslc`, 6 GB memory cap shared by every container below |
 | App | `trueasync/php-true-async:1.1.3-php8.6`, PHP 8.6.1-dev, 4 workers, `--cpus=1 --memory=4g` |
 | PHP settings | `opcache` on with `validate_timestamps=0`, `xdebug.mode=off`, JIT off |
 | Database | `mysql:8.4` in a 2 vCPU / 4 GiB container on the same network |
@@ -48,8 +53,10 @@ Their run, from the same scenario:
 
 - The app and the generator ran on the same host, so these latencies exclude an internet round
   trip. Laravel's numbers include one. The throughput figure is the more transferable of the two.
-- The app container has a 1 CPU quota on a 16 core host; Laravel's had a dedicated vCPU on a cloud
-  instance. A quota is not the same thing as a slow core.
+- The app container has a 1 CPU quota drawn from the 16 threads above; Laravel's had a dedicated
+  vCPU on a cloud instance. A quota is not the same thing as a slow core.
+- The generator and the database asked for 8 GiB and 4 GiB, but the container session caps memory
+  at 6 GB, so those limits were never the binding constraint.
 - Their PHP row is Octane on FrankenPHP, not php-fpm, and their application is Eloquent on top of
   that. This application is two handlers over two queries.
 - The gzip check fails on the 20% of requests that read a single chirp, because the response is

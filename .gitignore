@@ -1,0 +1,4 @@
+/app/vendor/
+/app/data/
+/results/*
+!/results/.gitkeep

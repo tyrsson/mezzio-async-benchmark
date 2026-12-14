@@ -36,11 +36,11 @@ $network = 'app-net'
 $phpImage = 'trueasync/php-true-async:1.1.3-php8.6'
 
 function Invoke-Wslc {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
+    param([string[]] $Arguments)
 
-    & $wslc @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "wslc $($Arguments -join ' ') exited $LASTEXITCODE"
+    $result = Invoke-WslcText $Arguments
+    if ($result.Code -ne 0) {
+        throw "wslc $($Arguments -join ' ') exited $($result.Code): $($result.Output)"
     }
 }
 
@@ -49,7 +49,7 @@ function Invoke-Wslc {
 # expected to be noisy, so their streams are dropped and their exit codes ignored; readiness is
 # what the callers check instead.
 function Invoke-WslcQuiet {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
+    param([string[]] $Arguments)
 
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -64,8 +64,31 @@ function Invoke-WslcQuiet {
 function Remove-Container {
     param([string] $Name)
 
-    Invoke-WslcQuiet 'stop' $Name
-    Invoke-WslcQuiet 'rm' '-f' $Name
+    Invoke-WslcQuiet @('stop', $Name)
+    Invoke-WslcQuiet @('rm', '-f', $Name)
+}
+
+# Runs a noisy command and reports its exit code and output. mysql and mysqladmin warn on the
+# command line password, and wslc warns about swap, so neither can run under a stopping preference.
+function Invoke-WslcText {
+    param([string[]] $Arguments, [string] $InputText = '')
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        $output = if ($InputText -ne '') {
+            $InputText | & $wslc @Arguments 2>&1
+        } else {
+            & $wslc @Arguments 2>&1
+        }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+
+    return [pscustomobject]@{
+        Code   = $LASTEXITCODE
+        Output = ($output | Out-String).Trim()
+    }
 }
 
 function Start-Database {
@@ -80,8 +103,8 @@ function Start-Database {
 
     Write-Host 'waiting for MySQL'
     for ($attempt = 1; $attempt -le 60; $attempt++) {
-        $probe = & $wslc exec bench-mysql mysqladmin ping -ubench -pbench --silent 2>&1
-        if ($LASTEXITCODE -eq 0) { return }
+        $probe = Invoke-WslcText @('exec', 'bench-mysql', 'mysql', '-ubench', '-pbench', '-N', '-e', 'SELECT 1', 'bench')
+        if ($probe.Code -eq 0) { return }
         Start-Sleep -Seconds 2
     }
 
@@ -89,13 +112,12 @@ function Start-Database {
 }
 
 function Seed-Database {
-    Get-Content (Join-Path $root 'seed.sql') -Raw |
-        & $wslc exec -i bench-mysql mysql -ubench -pbench bench 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'seeding failed' }
+    $seed = Invoke-WslcText @('exec', '-i', 'bench-mysql', 'mysql', '-ubench', '-pbench', 'bench') (Get-Content (Join-Path $root 'seed.sql') -Raw)
+    if ($seed.Code -ne 0) { throw "seeding failed: $($seed.Output)" }
 
-    & $wslc exec bench-mysql mysql -ubench -pbench -N -e 'SELECT COUNT(*) FROM chirps' bench 2>&1 |
-        Where-Object { $_ -match '^\d+$' } |
-        ForEach-Object { Write-Host "seeded $_ chirps" }
+    $count = Invoke-WslcText @('exec', 'bench-mysql', 'mysql', '-ubench', '-pbench', '-N', '-e', 'SELECT COUNT(*) FROM chirps', 'bench')
+    $seedCount = ($count.Output -split "`n" | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1)
+    Write-Host "seeded $seedCount chirps"
 }
 
 function Start-App {
@@ -170,7 +192,7 @@ switch ($Action) {
         Remove-Container 'bench-mysql'
     }
     'status' {
-        & $wslc ps | Select-String 'bench-'
+        (Invoke-WslcText @('ps')).Output -split "`n" | Where-Object { $_ -match 'bench-' }
     }
     'steady' { Invoke-Load -Profile steady }
     'ramp' { Invoke-Load -Profile ramp }
